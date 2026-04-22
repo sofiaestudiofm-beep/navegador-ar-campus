@@ -1,0 +1,209 @@
+html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Navegador Campus WebXR - Preuniversitarios</title>
+
+    <!-- Tailwind CSS para la interfaz de usuario -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- A-Frame para el motor 3D y WebXR -->
+    <script src="https://aframe.io/releases/1.4.2/aframe.min.js"></script>
+
+    <script>
+        /**
+         * FASE 2: TRADUCCIÓN DE MEDIDAS FÍSICAS A COORDENADAS (X, Z)
+         * - El Punto Cero es (0, 0, 0)
+         * - Z negativo es ADELANTE
+         * - X positivo es DERECHA, X negativo es IZQUIERDA
+         */
+        const RUTAS = {
+            peaton_biblioteca: {
+                color: "#10b981", 
+                nombre: "Ruta de Bienvenida al Campus",
+                // Definimos los nodos principales (puntos de giro)
+                nodos: [
+                    {x: 0, z: 0},       // Inicio
+                    {x: 0, z: -105},    // 105m adelante
+                    {x: -1.5, z: -105}, // 1.5m izquierda
+                    {x: 18.5, z: -105}, // 20m derecha
+                    {x: -43.5, z: -105},// 62m izquierda
+                    {x: -17.5, z: -105},// 26m derecha
+                    {x: -17.5, z: -154},// 49m adelante
+                    {x: -7, z: -154}    // 10.5m derecha (Destino)
+                ]
+            }
+        };
+
+        // Función para generar puntos intermedios cada 5 metros
+        function generarPuntosSuavizados(nodos, intervalo = 5) {
+            let puntosFinales = [];
+            for (let i = 0; i < nodos.length - 1; i++) {
+                let inicio = nodos[i];
+                let fin = nodos[i + 1];
+                
+                // Calcular distancia entre nodos
+                let dx = fin.x - inicio.x;
+                let dz = fin.z - inicio.z;
+                let distancia = Math.sqrt(dx * dx + dz * dz);
+                
+                // Cuántos puntos caben en este tramo
+                let pasos = Math.floor(distancia / intervalo);
+                
+                for (let j = 0; j <= pasos; j++) {
+                    puntosFinales.push({
+                        x: inicio.x + (dx * (j / pasos)),
+                        z: inicio.z + (dz * (j / pasos))
+                    });
+                }
+            }
+            // Asegurar que el último punto sea el destino exacto
+            puntosFinales.push(nodos[nodos.length - 1]);
+            return puntosFinales;
+        }
+
+        function obtenerConfiguracion() {
+            const params = new URLSearchParams(window.location.search);
+            const destino = params.get('destino') || 'peaton_biblioteca';
+            const seleccion = RUTAS[destino] || RUTAS['peaton_biblioteca'];
+            
+            // Generamos la ruta con flechas cada 5 metros
+            return {
+                ...seleccion,
+                puntos: generarPuntosSuavizados(seleccion.nodos, 5)
+            };
+        }
+
+        const configActual = obtenerConfiguracion();
+
+        AFRAME.registerComponent('controlador-ar', {
+            init: function () {
+                this.reticle = document.getElementById('reticle');
+                this.contenedorRuta = document.getElementById('contenedor-ruta');
+                this.mensajeUI = document.getElementById('mensaje-instrucciones');
+                this.tituloUI = document.getElementById('titulo-destino');
+                
+                this.hitTestSource = null;
+                this.viewerSpace = null;
+                this.refSpace = null;
+                this.instalado = false;
+
+                this.tituloUI.innerText = configActual.nombre;
+
+                this.el.sceneEl.renderer.xr.addEventListener('sessionstart', async () => {
+                    let session = this.el.sceneEl.renderer.xr.getSession();
+                    this.mensajeUI.innerText = "Escaneando el suelo... Mueve tu cámara.";
+
+                    this.viewerSpace = await session.requestReferenceSpace('viewer');
+                    this.refSpace = await session.requestReferenceSpace('local-floor');
+                    this.hitTestSource = await session.requestHitTestSource({ space: this.viewerSpace });
+
+                    session.addEventListener('select', () => {
+                        if (!this.instalado && this.reticle.getAttribute('visible')) {
+                            this.desplegarGuia();
+                        }
+                    });
+                });
+            },
+
+            tick: function () {
+                if (!this.el.sceneEl.is('ar-mode') || this.instalado) return;
+                const frame = this.el.sceneEl.frame;
+                if (!frame || !this.hitTestSource) return;
+
+                const hitResults = frame.getHitTestResults(this.hitTestSource);
+                if (hitResults.length > 0) {
+                    const pose = hitResults[0].getPose(this.refSpace);
+                    this.reticle.setAttribute('position', pose.transform.position);
+                    this.reticle.setAttribute('visible', 'true');
+                    this.mensajeUI.innerText = "¡Suelo detectado! Toca para iniciar el recorrido.";
+                } else {
+                    this.reticle.setAttribute('visible', 'false');
+                }
+            },
+
+            desplegarGuia: function() {
+                this.instalado = true;
+                this.reticle.setAttribute('visible', 'false');
+                this.mensajeUI.innerText = "Sigue las flechas cada 5 metros.";
+
+                const posInicial = this.reticle.getAttribute('position');
+                this.contenedorRuta.setAttribute('position', posInicial);
+
+                configActual.puntos.forEach((p, i) => {
+                    const hito = document.createElement('a-entity');
+                    hito.setAttribute('position', `${p.x} 0.02 ${p.z}`);
+                    
+                    const circulo = document.createElement('a-ring');
+                    circulo.setAttribute('color', configActual.color);
+                    circulo.setAttribute('radius-inner', '0.15');
+                    circulo.setAttribute('radius-outer', '0.25');
+                    circulo.setAttribute('rotation', '-90 0 0');
+                    circulo.setAttribute('opacity', '0.6');
+                    
+                    const flecha = document.createElement('a-cone');
+                    flecha.setAttribute('height', '0.4');
+                    flecha.setAttribute('radius-bottom', '0.12');
+                    flecha.setAttribute('radius-top', '0');
+                    flecha.setAttribute('color', configActual.color);
+                    flecha.setAttribute('position', '0 0.4 0');
+                    flecha.setAttribute('rotation', '-90 0 0');
+                    
+                    // Animación de flotación
+                    flecha.setAttribute('animation', `property: position; from: 0 0.3 0; to: 0 0.6 0; dir: alternate; dur: 1000; loop: true; easing: easeInOutSine; delay: ${i * 100}`);
+
+                    hito.appendChild(circulo);
+                    hito.appendChild(flecha);
+                    this.contenedorRuta.appendChild(hito);
+
+                    // Mensaje final en el último punto
+                    if (i === configActual.puntos.length - 1) {
+                        const texto = document.createElement('a-text');
+                        texto.setAttribute('value', 'DESTINO LLEGADO');
+                        texto.setAttribute('align', 'center');
+                        texto.setAttribute('position', '0 1.2 0');
+                        texto.setAttribute('scale', '1.5 1.5 1.5');
+                        texto.setAttribute('color', configActual.color);
+                        hito.appendChild(texto);
+                    }
+                });
+            }
+        });
+    </script>
+</head>
+<body class="bg-black">
+
+    <div class="absolute inset-0 z-50 pointer-events-none flex flex-col justify-between p-6">
+        <div class="w-full flex justify-center">
+            <div id="status-card" class="bg-white/10 backdrop-blur-lg border border-white/20 p-4 rounded-2xl w-full max-w-sm text-white shadow-2xl">
+                <h2 id="titulo-destino" class="font-bold text-lg text-emerald-400 uppercase tracking-tight">Cargando...</h2>
+                <p id="mensaje-instrucciones" class="text-sm opacity-90 italic">Iniciando realidad aumentada...</p>
+            </div>
+        </div>
+        
+        <div class="w-full flex flex-col items-center gap-2 mb-8">
+            <div class="bg-emerald-500/20 text-emerald-400 px-3 py-1 rounded-full text-[10px] font-bold uppercase tracking-widest border border-emerald-500/30">
+                Navegación Continua (5m)
+            </div>
+        </div>
+    </div>
+
+    <a-scene 
+        controlador-ar 
+        webxr="requiredFeatures: hit-test, local-floor;"
+        vr-mode-ui="enabled: false">
+
+        <a-entity id="reticle" visible="false">
+            <a-ring color="#10b981" radius-inner="0.15" radius-outer="0.2" rotation="-90 0 0"></a-ring>
+            <a-circle color="#10b981" radius="0.05" rotation="-90 0 0" opacity="0.5"></a-circle>
+        </a-entity>
+
+        <a-entity id="contenedor-ruta"></a-entity>
+
+        <a-camera position="0 1.6 0"></a-camera>
+        <a-light type="ambient" intensity="0.9"></a-light>
+    </a-scene>
+
+</body>
+</html>
