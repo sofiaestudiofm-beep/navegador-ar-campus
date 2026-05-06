@@ -5,13 +5,14 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>Navegador Campus Pro - WebXR</title>
 
+    <!-- Scripts externos -->
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://aframe.io/releases/1.4.2/aframe.min.js"></script>
 
     <script>
         /**
-         * AJUSTE DE ORIENTACIÓN SEGÚN BRÚJULA (Imagen de referencia)
-         * El sistema ahora detecta el 'Heading' para evitar que la ruta se desvíe.
+         * AJUSTE DE ORIENTACIÓN SEGÚN BRÚJULA
+         * El sistema utiliza 'deviceorientationabsolute' para alinear el mundo real con el virtual.
          */
         const RUTAS = {
             peaton_biblioteca: {
@@ -64,22 +65,21 @@
                 this.currentHeading = 0;
                 this.instalado = false;
 
-                // Capturar orientación absoluta (Brújula)
+                // Captura de brújula optimizada
                 window.addEventListener('deviceorientationabsolute', (e) => {
-                    // Manejo para iOS y Android según imagen de referencia
                     if (e.webkitCompassHeading) {
                         this.currentHeading = e.webkitCompassHeading;
-                    } else {
+                    } else if (e.alpha !== null) {
                         this.currentHeading = 360 - e.alpha;
                     }
                     if(this.brujulaInfo) {
-                        this.brujulaInfo.innerText = `Brújula: ${Math.round(this.currentHeading)}°`;
+                        this.brujulaInfo.innerText = `Orientación: ${Math.round(this.currentHeading)}°`;
                     }
                 }, true);
 
                 this.el.sceneEl.renderer.xr.addEventListener('sessionstart', async () => {
                     let session = this.el.sceneEl.renderer.xr.getSession();
-                    this.mensajeUI.innerText = "Escaneando suelo...";
+                    this.mensajeUI.innerText = "Escaneando superficie...";
                     const viewerSpace = await session.requestReferenceSpace('viewer');
                     const refSpace = await session.requestReferenceSpace('local-floor');
                     const hitTestSource = await session.requestHitTestSource({ space: viewerSpace });
@@ -105,20 +105,21 @@
                     const pose = hitResults[0].getPose(this.refSpace);
                     this.reticle.setAttribute('position', pose.transform.position);
                     this.reticle.setAttribute('visible', 'true');
-                    this.mensajeUI.innerText = "¡Suelo detectado! Toca para fijar la ruta.";
+                    this.mensajeUI.innerText = "Suelo detectado. Toca para iniciar.";
+                } else {
+                    this.reticle.setAttribute('visible', 'false');
                 }
             },
 
             desplegarGuia: function() {
                 this.instalado = true;
                 this.reticle.setAttribute('visible', 'false');
-                this.mensajeUI.innerText = "Ruta fijada con orientación magnética.";
+                this.mensajeUI.innerText = "Ruta sincronizada con el Norte.";
 
                 const posInicial = this.reticle.getAttribute('position');
                 this.contenedorRuta.setAttribute('position', posInicial);
                 
-                // AJUSTE CRÍTICO: Rotamos la ruta para que coincida con la brújula
-                // Restamos la rotación para alinear el eje Z con el Norte real
+                // Rotación basada en la brújula detectada al inicio
                 this.contenedorRuta.setAttribute('rotation', `0 ${-this.currentHeading} 0`);
 
                 configActual.puntos.forEach((p, i) => {
@@ -149,21 +150,22 @@
     </script>
 </head>
 <body class="bg-black">
+    <!-- UI Overlay -->
     <div class="absolute inset-0 z-50 pointer-events-none flex flex-col justify-between p-6">
         <div class="bg-slate-900/90 border border-white/20 p-4 rounded-2xl text-white shadow-2xl backdrop-blur-md self-center w-full max-w-sm">
-            <h2 id="titulo-destino" class="font-bold text-emerald-400 uppercase tracking-tighter">Navegador con Brújula</h2>
-            <p id="mensaje-instrucciones" class="text-xs opacity-80 mb-1">Apunta al suelo para iniciar...</p>
-            <p id="brujula-info" class="text-[10px] text-white/50 font-mono tracking-widest">Esperando brújula...</p>
+            <h2 id="titulo-destino" class="font-bold text-emerald-400 uppercase tracking-tighter">Campus WebXR</h2>
+            <p id="mensaje-instrucciones" class="text-xs opacity-80 mb-1">Cargando módulos de visión...</p>
+            <p id="brujula-info" class="text-[10px] text-white/50 font-mono tracking-widest italic">Detectando sensores...</p>
         </div>
         
-        <!-- Instrucción visual central -->
         <div id="scan-hint" class="self-center mb-20">
             <div class="bg-emerald-500 text-black px-8 py-3 rounded-full font-black text-sm shadow-2xl border-4 border-emerald-400 animate-pulse pointer-events-auto">
-                FIJAR RUTA AQUÍ
+                FIJAR ORIGEN
             </div>
         </div>
     </div>
 
+    <!-- Escena 3D -->
     <a-scene 
         controlador-ar 
         webxr="requiredFeatures: hit-test, local-floor;"
@@ -177,7 +179,7 @@
 
         <a-entity id="contenedor-ruta"></a-entity>
         <a-camera position="0 1.6 0"></a-camera>
-        <a-light type="ambient" intensity="1"></a-light>
+        <a-light type="ambient" intensity="1.2"></a-light>
     </a-scene>
 </body>
 </html>
