@@ -10,41 +10,35 @@
 
     <script>
         /**
-         * FASE 2 ACTUALIZADA: SOPORTE PARA ÁNGULOS Y ALTURA (Y)
-         * - X: Izquierda(-)/Derecha(+)
-         * - Y: Altura (Suelo = 0). Si sube una rampa, aumenta Y.
-         * - Z: Adelante(-)/Atrás(+)
+         * AJUSTE DE ORIENTACIÓN SEGÚN BRÚJULA (Imagen de referencia)
+         * El sistema ahora detecta el 'Heading' para evitar que la ruta se desvíe.
          */
         const RUTAS = {
             peaton_biblioteca: {
                 color: "#10b981", 
                 nombre: "Ruta de Bienvenida al Campus",
-                // Ahora usamos X, Y, Z para permitir cambios de nivel
                 nodos: [
                     {x: 0, y: 0, z: 0},       
                     {x: 0, y: 0, z: -105},    
-                    {x: -1.5, y: 0.5, z: -105}, // Ejemplo: sube 0.5m en este tramo
-                    {x: 18.5, y: 1.2, z: -105}, // Sigue subiendo
+                    {x: -1.5, y: 0.5, z: -105}, 
+                    {x: 18.5, y: 1.2, z: -105}, 
                     {x: -43.5, y: 1.2, z: -105},
-                    {x: -17.5, y: 0, z: -105},  // Baja de nuevo a nivel 0
+                    {x: -17.5, y: 0, z: -105},  
                     {x: -17.5, y: 0, z: -154},
                     {x: -7, y: 0, z: -154}    
                 ]
             }
         };
 
-        // Generador de puntos con interpolación 3D completa (X, Y, Z)
         function generarPuntosSuavizados(nodos, intervalo = 3) {
             let puntosFinales = [];
             for (let i = 0; i < nodos.length - 1; i++) {
                 let inicio = nodos[i];
                 let fin = nodos[i + 1];
-                
                 let dx = fin.x - inicio.x;
                 let dy = fin.y - inicio.y;
                 let dz = fin.z - inicio.z;
                 let distancia = Math.sqrt(dx*dx + dy*dy + dz*dz);
-                
                 let pasos = Math.floor(distancia / intervalo);
                 for (let j = 0; j <= pasos; j++) {
                     puntosFinales.push({
@@ -66,24 +60,26 @@
                 this.reticle = document.getElementById('reticle');
                 this.contenedorRuta = document.getElementById('contenedor-ruta');
                 this.mensajeUI = document.getElementById('mensaje-instrucciones');
-                this.heading = 0;
+                this.brujulaInfo = document.getElementById('brujula-info');
+                this.currentHeading = 0;
                 this.instalado = false;
 
-                // Intento de obtener orientación magnética (Compass)
-                if (window.DeviceOrientationEvent) {
-                    window.addEventListener('deviceorientationabsolute', (e) => {
-                        if (e.webkitCompassHeading) {
-                            this.heading = e.webkitCompassHeading; // iOS
-                        } else if (e.absolute) {
-                            this.heading = 360 - e.alpha; // Android
-                        }
-                    }, true);
-                }
+                // Capturar orientación absoluta (Brújula)
+                window.addEventListener('deviceorientationabsolute', (e) => {
+                    // Manejo para iOS y Android según imagen de referencia
+                    if (e.webkitCompassHeading) {
+                        this.currentHeading = e.webkitCompassHeading;
+                    } else {
+                        this.currentHeading = 360 - e.alpha;
+                    }
+                    if(this.brujulaInfo) {
+                        this.brujulaInfo.innerText = `Brújula: ${Math.round(this.currentHeading)}°`;
+                    }
+                }, true);
 
                 this.el.sceneEl.renderer.xr.addEventListener('sessionstart', async () => {
                     let session = this.el.sceneEl.renderer.xr.getSession();
                     this.mensajeUI.innerText = "Escaneando suelo...";
-
                     const viewerSpace = await session.requestReferenceSpace('viewer');
                     const refSpace = await session.requestReferenceSpace('local-floor');
                     const hitTestSource = await session.requestHitTestSource({ space: viewerSpace });
@@ -116,37 +112,33 @@
             desplegarGuia: function() {
                 this.instalado = true;
                 this.reticle.setAttribute('visible', 'false');
-                this.mensajeUI.innerText = "Ruta calibrada y orientada.";
+                this.mensajeUI.innerText = "Ruta fijada con orientación magnética.";
 
                 const posInicial = this.reticle.getAttribute('position');
                 this.contenedorRuta.setAttribute('position', posInicial);
                 
-                // AJUSTE DE ORIENTACIÓN: Rotamos el contenedor según la brújula
-                // Esto ayuda a que el "Norte" de la app coincida con el mundo real
-                if (this.heading) {
-                    this.contenedorRuta.setAttribute('rotation', `0 ${this.heading} 0`);
-                }
+                // AJUSTE CRÍTICO: Rotamos la ruta para que coincida con la brújula
+                // Restamos la rotación para alinear el eje Z con el Norte real
+                this.contenedorRuta.setAttribute('rotation', `0 ${-this.currentHeading} 0`);
 
                 configActual.puntos.forEach((p, i) => {
                     const hito = document.createElement('a-entity');
-                    // Usamos la coordenada Y para la elevación
                     hito.setAttribute('position', `${p.x} ${p.y + 0.05} ${p.z}`);
                     
                     const circulo = document.createElement('a-ring');
                     circulo.setAttribute('color', configActual.color);
-                    circulo.setAttribute('radius-inner', '0.2');
-                    circulo.setAttribute('radius-outer', '0.35');
+                    circulo.setAttribute('radius-inner', '0.15');
+                    circulo.setAttribute('radius-outer', '0.25');
                     circulo.setAttribute('rotation', '-90 0 0');
                     
                     const flecha = document.createElement('a-cone');
-                    flecha.setAttribute('height', '0.5');
-                    flecha.setAttribute('radius-bottom', '0.15');
+                    flecha.setAttribute('height', '0.4');
+                    flecha.setAttribute('radius-bottom', '0.12');
                     flecha.setAttribute('color', configActual.color);
-                    flecha.setAttribute('position', '0 0.5 0');
+                    flecha.setAttribute('position', '0 0.4 0');
                     flecha.setAttribute('rotation', '-90 0 0');
                     
-                    // Animación dinámica
-                    flecha.setAttribute('animation', `property: position; from: 0 0.4 0; to: 0 0.8 0; dir: alternate; dur: 1000; loop: true; easing: easeInOutSine; delay: ${i * 50}`);
+                    flecha.setAttribute('animation', `property: position; from: 0 0.3 0; to: 0 0.6 0; dir: alternate; dur: 1000; loop: true; easing: easeInOutSine; delay: ${i * 50}`);
 
                     hito.appendChild(circulo);
                     hito.appendChild(flecha);
@@ -159,12 +151,15 @@
 <body class="bg-black">
     <div class="absolute inset-0 z-50 pointer-events-none flex flex-col justify-between p-6">
         <div class="bg-slate-900/90 border border-white/20 p-4 rounded-2xl text-white shadow-2xl backdrop-blur-md self-center w-full max-w-sm">
-            <h2 id="titulo-destino" class="font-bold text-emerald-400 uppercase tracking-tighter">Navegador Calibrado</h2>
-            <p id="mensaje-instrucciones" class="text-xs opacity-80">Cargando sensores de brújula...</p>
+            <h2 id="titulo-destino" class="font-bold text-emerald-400 uppercase tracking-tighter">Navegador con Brújula</h2>
+            <p id="mensaje-instrucciones" class="text-xs opacity-80 mb-1">Apunta al suelo para iniciar...</p>
+            <p id="brujula-info" class="text-[10px] text-white/50 font-mono tracking-widest">Esperando brújula...</p>
         </div>
-        <div class="mb-12 self-center">
-            <div class="bg-emerald-500 text-black px-6 py-2 rounded-full font-bold text-sm shadow-lg pointer-events-auto">
-                ESCANEAR SUELO
+        
+        <!-- Instrucción visual central -->
+        <div id="scan-hint" class="self-center mb-20">
+            <div class="bg-emerald-500 text-black px-8 py-3 rounded-full font-black text-sm shadow-2xl border-4 border-emerald-400 animate-pulse pointer-events-auto">
+                FIJAR RUTA AQUÍ
             </div>
         </div>
     </div>
@@ -175,7 +170,9 @@
         vr-mode-ui="enabled: false">
         
         <a-entity id="reticle" visible="false">
-            <a-ring color="#10b981" radius-inner="0.15" radius-outer="0.25" rotation="-90 0 0"></a-ring>
+            <a-ring color="#10b981" radius-inner="0.18" radius-outer="0.25" rotation="-90 0 0">
+                <a-circle color="#10b981" radius="0.05" opacity="0.5"></a-circle>
+            </a-ring>
         </a-entity>
 
         <a-entity id="contenedor-ruta"></a-entity>
@@ -183,5 +180,4 @@
         <a-light type="ambient" intensity="1"></a-light>
     </a-scene>
 </body>
-</html>
 </html>
